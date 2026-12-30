@@ -1,0 +1,126 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Darts Master: Bullseye Challenge</title>
+<meta name="claude:search" content="A darts arcade game on a traditional numbered dartboard. Drag to aim and release on a power meter to throw, with five modes, coins, unlockable darts and boards, achievements and synthesized sound.">
+<link href="https://fonts.googleapis.com/css2?family=Alfa+Slab+One&family=Barlow:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#14101f;--pan:#241c36;--tx:#f6efe0;--mu:#a99fbd;--red:#d9363e;--gold:#f2b84b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:radial-gradient(ellipse at 50% 0,#453052,var(--bg) 65%);color:var(--tx);font:500 16px Barlow,sans-serif;text-align:center}
+h1,h2,.big{font-family:'Alfa Slab One',serif;font-weight:400;margin:8px}
+h1{font-size:clamp(36px,11vw,64px);color:var(--gold);text-shadow:0 4px var(--red);line-height:1.05}
+button{font:700 16px Barlow,sans-serif;color:var(--tx);background:var(--pan);border:1px solid #5a4a78;border-radius:8px;padding:12px;min-height:46px;cursor:pointer}
+button:disabled{opacity:.45}
+.go{background:var(--red)}
+#menu{height:100%;overflow:auto;padding:14px}
+.col{display:grid;gap:8px;max-width:420px;margin:10px auto}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#game{display:none;height:100%;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:6px}
+#hud{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;color:var(--mu)}#hud b{color:var(--tx)}
+canvas{width:min(100%,calc((100vh - 170px)*.9));touch-action:none;cursor:crosshair}
+#prev{min-height:22px;color:var(--gold)}
+p{color:var(--mu);margin:6px}input{width:100%}
+</style></head><body>
+<div id="menu"></div>
+<div id="game"><div id="hud"></div><canvas id="c" width="840" height="940" aria-label="Dartboard. Drag to aim, release to throw"></canvas><div id="prev"></div><button id="quit">Back to menu</button></div>
+<script>
+const $=s=>document.querySelector(s),cv=$('#c'),g=cv.getContext('2d');
+const ORDER=[20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5];
+const MODES={classic:['Classic darts','5 rounds of 3 darts. Score as high as you can.',15],bull:['Bullseye challenge','9 darts. Only the bull scores.',9],time:['Time attack','60 seconds. Throw as many as you like.',999],precision:['Precision challenge','Reach the target with 9 darts. The target rises after each win.',9],moving:['Moving target','15 darts at a drifting board.',15]};
+const SKINS={Crimson:['#d9363e',0],Gold:['#f2b84b',150],Ice:['#6fd6ff',300],Venom:['#8be04e',500]};
+const BOARDS={Classic:['#181818','#eee4c8',0],Midnight:['#10183a','#cfd8ff',250],Saloon:['#3a2012','#e8c78c',450]};
+const ACH={bull:'First bullseye',t20:'Triple 20',two:'Back-to-back bulls',three:'Triple bullseye',ton:'100+ in a round',max:'Maximum 180'};
+let S={coins:0,own:['Crimson','Classic'],skin:'Crimson',board:'Classic',ach:[],best:{},mus:.3,sfx:.7,target:250,day:''};
+try{Object.assign(S,JSON.parse(localStorage.dm||'{}'))}catch(e){}
+const save=()=>{try{localStorage.dm=JSON.stringify(S)}catch(e){}};
+
+/* sound: all synthesized */
+let A,mG,sG,nb;
+function audio(){if(A){A.resume();return}const C=window.AudioContext||window.webkitAudioContext;if(!C)return;A=new C;mG=A.createGain();sG=A.createGain();mG.connect(A.destination);sG.connect(A.destination);vol();
+nb=A.createBuffer(1,A.sampleRate,A.sampleRate);nb.getChannelData(0).forEach((_,i,d)=>d[i]=Math.random()*2-1);
+fetch('music.mp3').then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}).then(d=>A.decodeAudioData(d,buf=>{const m=A.createBufferSource();m.buffer=buf;m.loop=true;m.connect(mG);m.start()})).catch(()=>console.warn('music.mp3 could not load'))}
+function vol(){if(A){mG.gain.value=S.mus;sG.gain.value=S.sfx}}
+function env(n,d,v,t,out){const e=A.createGain(),s=A.currentTime+t;e.gain.setValueAtTime(v,s);e.gain.exponentialRampToValueAtTime(.001,s+d);n.connect(e);e.connect(out||sG);n.start(s);n.stop(s+d)}
+function tone(f,d,type='sine',v=.3,t=0,to=f,out){if(!A)return;const o=A.createOscillator();o.type=type;o.frequency.setValueAtTime(f,A.currentTime+t);o.frequency.exponentialRampToValueAtTime(to,A.currentTime+t+d);env(o,d,v,t,out)}
+function noise(d,f,v,t=0,to=f,out){if(!A)return;const s=A.createBufferSource(),q=A.createBiquadFilter();s.buffer=nb;q.type='bandpass';q.frequency.setValueAtTime(f,A.currentTime+t);q.frequency.exponentialRampToValueAtTime(to,A.currentTime+t+d);s.connect(q);const e=A.createGain(),a=A.currentTime+t;e.gain.setValueAtTime(v,a);e.gain.exponentialRampToValueAtTime(.001,a+d);q.connect(e);e.connect(out||sG);s.start(a);s.stop(a+d)}
+const fanfare=t=>[523,659,784,1047].forEach((f,i)=>tone(f,i==3?.7:.18,'square',.15,t+i*.12));
+const boom=()=>{tone(110,.9,'sine',.9,0,30);[1320,1980,2637].forEach(f=>tone(f,.8,'triangle',.12))};
+
+function score(x,y){const r=Math.hypot(x,y);if(r<=6.35)return{p:50,n:'Bullseye',bull:1};if(r<=15.9)return{p:25,n:'Outer bull',bull:1};if(r>170)return{p:0,n:'Miss'};
+const v=ORDER[Math.floor(((Math.atan2(x,-y)*180/Math.PI+369)%360)/18)],m=r>=162?2:r>=99&&r<=107?3:1;return{p:v*m,n:['','','Double ','Triple '][m]+v,t20:v==20&&m==3}}
+
+let G=null,aim=null,fly=null,parts=[],pops=[],last=0;
+const centre=()=>G&&G.mode=='moving'?[210+Math.sin(G.clock*(.6+G.round*.12))*28,215+Math.sin(G.clock*.9)*18]:[210,215];
+function start(mode){audio();G={mode,score:0,left:MODES[mode][2],n:0,hits:0,round:1,turn:0,streak:0,darts:[],prev:[],clock:0,time:60,coins:0,got:[],over:0};aim=fly=null;parts=[];pops=[];$('#menu').style.display='none';$('#game').style.display='flex';hud()}
+function hud(){const G_=G,m=G.mode;$('#hud').innerHTML=`<span>Score <b>${G.score}</b></span><span>${m=='time'?'Time <b>'+Math.ceil(G.time):'Darts <b>'+G.left}</b></span><span>Round <b>${G.round}</b></span><span>Target <b>${m=='precision'?S.target:S.best[m]||'none'}</b></span><span>Accuracy <b>${G_.n?Math.round(G.hits/G.n*100):0}%</b></span>`;$('#prev').textContent=G.prev.slice(-6).join(', ')||'Drag to aim. Release when the power bar is in the gold band.'}
+
+/* input: aim sways, power oscillates; both are visible, nothing is random */
+function pos(e){const r=cv.getBoundingClientRect(),k=420/r.width;return[(e.clientX-r.left)*k,(e.clientY-r.top)*k-(e.pointerType=='touch'?45:0)]}
+cv.onpointerdown=e=>{if(!G||fly||G.over||aim)return;audio();cv.setPointerCapture(e.pointerId);const[x,y]=pos(e);aim={x,y,t:0,p:0};tone(880,.07,'square',.1)};
+cv.onpointermove=e=>{if(!aim)return;const[x,y]=pos(e);if(Math.hypot(x-aim.x,y-aim.y)>12)tone(1200,.02,'sine',.05);aim.x=x;aim.y=y};
+cv.onpointercancel=()=>aim=null;
+cv.onpointerup=()=>{if(!aim)return;if(aim.y>430){aim=null;return}const[sx,sy]=sway(),err=aim.p-.75,off=Math.abs(err)<.06?0:(err-Math.sign(err)*.06)*140,[cx,cy]=centre();
+fly={x:aim.x+sx,y:aim.y+sy-off,t:0,perfect:!off};const s=score(fly.x-cx,fly.y-cy);fly.slow=G.mode!='moving'&&(s.p==50||s.t20);aim=null;tone(150,.3,'sawtooth',.15,0,700);noise(.35,500,.6,.12,3500)};
+const sway=()=>{const a=1.5+Math.min(G.round,6)*.7;return[Math.sin(aim.t*2.3)*a,Math.sin(aim.t*3.1)*a]};
+
+function award(k){if(!S.ach.includes(k)){S.ach.push(k);S.coins+=50;G.got.push(ACH[k]);pop(210,110,ACH[k]+' +50 coins')}}
+const pop=(x,y,s)=>pops.push({x,y,s,a:1.6});
+function land(){const[cx,cy]=centre(),dx=fly.x-cx,dy=fly.y-cy,s=score(dx,dy),d={dx,dy,c:SKINS[S.skin][0]};
+G.darts.push(d);G.n++;G.left--;if(s.p)G.hits++;
+let p=G.mode=='bull'&&!s.bull?0:s.p;G.score+=p;G.turn+=p;G.streak=s.bull?G.streak+1:0;G.prev.push(s.n+' ('+p+')');
+pop(fly.x,fly.y-20,s.n+' +'+p);
+if(!s.p)noise(.25,900,.4,0,300);else{noise(.07,1800,1);tone(180,.12,'triangle',.7,0,60)}
+let c=Math.floor(p/10);
+if(s.bull){boom();award('bull');c+=5*G.streak;if(G.streak>1){award('two');pop(210,150,G.streak+' bulls in a row')}if(G.streak==3){award('three');fanfare(.2);boom();noise(1.2,8000,.3,.2,500);pop(210,190,'Triple bullseye!')}}
+if(s.t20){award('t20');fanfare(.1)}
+if(s.p==50||s.t20)for(let i=0;i<45;i++){const a=i*.7,v=40+i*4;parts.push({x:fly.x,y:fly.y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,a:1})}
+G.coins+=c;S.coins+=c;
+if(G.n%3==0){if(G.turn>=100){award('ton');fanfare(.3)}if(G.turn==180){award('max');pop(210,240,'Maximum 180!')}}
+fly=null;hud();save();
+const g0=G;if(!G.left||(G.mode=='precision'&&G.score>=S.target))setTimeout(()=>g0==G&&end(),1100);
+else if(G.n%3==0){G.over=1;setTimeout(()=>{if(g0!=G||G.time<=0)return;G.darts=[];G.turn=0;G.round++;G.over=0;hud()},1100)}}
+
+const day=new Date().toDateString(),DAILY=[['classic',200],['bull',100],['time',250]][new Date().getDate()%3];
+function end(){if(!G||G.ended)return;G.ended=G.over=1;const m=G.mode,rec=G.score>(S.best[m]||0);if(rec)S.best[m]=G.score;
+let note='';if(m=='precision'){if(G.score>=S.target){note='Target reached. +80 coins.';S.coins+=80;S.target+=25}else note='Target missed by '+(S.target-G.score)+'.'}
+if(m==DAILY[0]&&G.score>=DAILY[1]&&S.day!=day){S.day=day;S.coins+=100;note+=' Daily challenge done. +100 coins.'}
+save();if(rec)fanfare(0);
+show(`<h2>${rec?'New personal best!':'Game over'}</h2><div class="big" style="font-size:64px;color:var(--gold)">${G.score}</div><p>${G.n} darts, ${G.n?Math.round(G.hits/G.n*100):0}% on the board, ${G.coins} coins from throws. ${note}</p><p>${G.got.length?'Unlocked: '+G.got.join(', '):''}</p><button class="go" data-m="${m}">Play again</button>`)}
+
+function show(h,home){$('#game').style.display='none';const m=$('#menu');m.style.display='block';m.innerHTML='<div class="col">'+h+(home?'':'<button data-v="home">Main menu</button>')+'</div>';m.scrollTop=0}
+const views={
+home:()=>show(`<h1>DARTS MASTER</h1><p>Bullseye challenge. ${S.coins} coins.</p><button class="go" data-m="classic">Play</button><div class="row">${['modes','How to play','Achievements','Leaderboard','Shop','Settings'].map(n=>`<button data-v="${n}">${n=='modes'?'Game modes':n}</button>`).join('')}</div><p>Daily: score ${DAILY[1]} in ${MODES[DAILY[0]][0]} ${S.day==day?'(done)':'for 100 coins'}</p>`,1),
+modes:()=>show('<h2>Game modes</h2>'+Object.entries(MODES).map(([k,v])=>`<button data-m="${k}">${v[0]}<br><small>${v[1]}</small></button>`).join('')),
+'How to play':()=>show('<h2>How to play</h2><p>Press on the board and drag to move the crosshair. On touch screens it sits just above your finger.</p><p>The power bar swings up and down. Release inside the gold band and the dart lands on the crosshair. Too weak drops it low, too strong sends it high.</p><p>The crosshair sways more in later rounds. To cancel a throw, drag to the very bottom.</p>'),
+Achievements:()=>show('<h2>Achievements</h2>'+Object.entries(ACH).map(([k,v])=>`<p>${S.ach.includes(k)?'🏅':'🔒'} ${v}</p>`).join('')),
+Leaderboard:()=>show('<h2>Your best scores</h2><p>Saved on this device.</p>'+Object.entries(MODES).map(([k,v])=>`<p>${v[0]}: <b>${S.best[k]||0}</b></p>`).join('')),
+Shop:()=>show(`<h2>Shop</h2><p>${S.coins} coins</p>`+[[SKINS,'skin','dart',1],[BOARDS,'board','board',2]].map(([o,key,w,i])=>Object.entries(o).map(([n,v])=>`<button data-b="${key}:${n}:${v[i]}" ${!S.own.includes(n)&&S.coins<v[i]?'disabled':''}>${n} ${w}: ${S[key]==n?'in use':S.own.includes(n)?'use':v[i]+' coins'}</button>`).join('')).join('')),
+Settings:()=>show(`<h2>Settings</h2><label>Music volume<input type="range" min="0" max="1" step=".05" value="${S.mus}" data-s="mus"></label><label>Sound effects volume<input type="range" min="0" max="1" step=".05" value="${S.sfx}" data-s="sfx"></label>`)};
+$('#menu').onclick=e=>{const b=e.target.closest('button');if(!b)return;audio();const{m,v,b:buy}=b.dataset;if(m)start(m);else if(v)views[v]();else if(buy){const[k,n,c]=buy.split(':');if(!S.own.includes(n)){S.coins-=+c;S.own.push(n);fanfare(0)}S[k]=n;save();views.Shop()}};
+$('#menu').oninput=e=>{const k=e.target.dataset.s;if(k){S[k]=+e.target.value;vol();save()}};
+$('#quit').onclick=()=>{G=null;views.home()};
+
+function disc(x,y,r,c){g.fillStyle=c;g.beginPath();g.arc(x,y,r,0,7);g.fill()}
+function wedge(r1,r2,a,c){g.fillStyle=c;g.beginPath();g.arc(0,0,r2,a,a+Math.PI/10);g.arc(0,0,r1,a+Math.PI/10,a,true);g.fill()}
+function board(){const[x,y]=centre(),[dk,lt]=BOARDS[S.board];g.save();g.translate(x,y);g.shadowColor='#000';g.shadowBlur=40;disc(0,0,205,'#0c0a0c');g.shadowBlur=0;
+ORDER.forEach((n,i)=>{const a=(i*18-99)*Math.PI/180,o=i%2,s=o?lt:dk,r=o?'#14804a':'#c4252f';wedge(15.9,99,a,s);wedge(99,107,a,r);wedge(107,162,a,s);wedge(162,170,a,r);
+g.strokeStyle='#bbb9';g.lineWidth=.7;g.beginPath();g.moveTo(15.9*Math.cos(a),15.9*Math.sin(a));g.lineTo(170*Math.cos(a),170*Math.sin(a));g.stroke();
+g.fillStyle='#fff';g.font='700 17px Barlow,sans-serif';g.textAlign='center';g.textBaseline='middle';const t=i*Math.PI/10;g.fillText(n,188*Math.sin(t),-188*Math.cos(t))});
+disc(0,0,15.9,'#14804a');disc(0,0,6.35,'#e22b35');[15.9,99,107,162,170].forEach(r=>{g.beginPath();g.arc(0,0,r,0,7);g.stroke()});
+const l=g.createRadialGradient(-60,-90,10,0,0,205);l.addColorStop(0,'#ffffff30');l.addColorStop(1,'#00000070');disc(0,0,205,l);g.restore()}
+function dart(x,y,c,k=1,roll=0){g.save();g.translate(x,y);g.scale(k,k);disc(3,4,3,'#0008');g.rotate(.6);g.strokeStyle='#ddd';g.lineWidth=2;g.beginPath();g.moveTo(0,0);g.lineTo(0,14);g.stroke();g.strokeStyle='#777';g.lineWidth=6;g.beginPath();g.moveTo(0,12);g.lineTo(0,28);g.stroke();
+const w=4+7*Math.abs(Math.cos(roll));g.fillStyle=c;g.beginPath();g.moveTo(0,27);g.lineTo(w,38);g.lineTo(w,48);g.lineTo(0,42);g.lineTo(-w,48);g.lineTo(-w,38);g.fill();g.restore()}
+function frame(now){const dt=Math.min((now-last)/1000||0,.05);last=now;requestAnimationFrame(frame);if(!G||G.ended)return;
+g.setTransform(2,0,0,2,0,0);g.clearRect(0,0,420,470);G.clock+=dt;
+if(G.mode=='time'){const s=Math.ceil(G.time);G.time-=dt;if(Math.ceil(G.time)!=s)hud();if(G.time<=0&&!fly){end();return}}
+board();const[cx,cy]=centre();G.darts.forEach(d=>dart(cx+d.dx,cy+d.dy,d.c));
+if(aim){aim.t+=dt;aim.p=.5-.5*Math.cos(aim.t*(2.6+Math.min(G.round,6)*.25));const[sx,sy]=sway(),x=aim.x+sx,y=aim.y+sy;
+g.strokeStyle='#fff';g.lineWidth=1.5;g.setLineDash([4,7]);g.beginPath();g.moveTo(210,465);g.quadraticCurveTo((210+x)/2,y-50,x,y);g.stroke();g.setLineDash([]);
+g.strokeStyle='#4ff';g.beginPath();g.arc(x,y,11,0,7);g.moveTo(x-18,y);g.lineTo(x-4,y);g.moveTo(x+4,y);g.lineTo(x+18,y);g.moveTo(x,y-18);g.lineTo(x,y-4);g.moveTo(x,y+4);g.lineTo(x,y+18);g.stroke()}
+g.fillStyle='#0009';g.fillRect(60,448,300,14);g.fillStyle='#f2b84b77';g.fillRect(60+300*.69,445,36,20);if(aim){g.fillStyle=Math.abs(aim.p-.75)<.06?'#f2b84b':'#d9363e';g.fillRect(60,448,300*aim.p,14)}
+if(fly){fly.t+=dt/(.42*(fly.slow&&fly.t>.6?3:1));const t=Math.min(fly.t,1);
+for(let i=3;i>=0;i--){const u=Math.max(t-i*.05,0);g.globalAlpha=i?.18:1;dart(210+(fly.x-210)*u,465+(fly.y-465)*u-90*Math.sin(u*Math.PI),SKINS[S.skin][0],2.4-1.4*u,u*18)}g.globalAlpha=1;if(t==1)land()}
+parts=parts.filter(p=>(p.a-=dt*1.4)>0);parts.forEach(p=>{p.x+=p.vx*dt;p.y+=p.vy*dt;g.globalAlpha=p.a;disc(p.x,p.y,2.5,'#ffd66b')});
+pops=pops.filter(p=>(p.a-=dt)>0);g.font='22px "Alfa Slab One",serif';g.textAlign='center';pops.forEach(p=>{g.globalAlpha=Math.min(p.a,1);g.lineWidth=4;g.strokeStyle='#000';const x=Math.max(130,Math.min(290,p.x));g.strokeText(p.s,x,p.y-(1.6-p.a)*25);g.fillStyle='#ffd66b';g.fillText(p.s,x,p.y-(1.6-p.a)*25)});g.globalAlpha=1}
+views.home();requestAnimationFrame(frame);
+</script></body></html>
